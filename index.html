@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>آية وتفسير</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#eef4f2;--paper:#f7f3ea;--ink:#1c1c1c;--g:#127a5a}
+@media(prefers-color-scheme:dark){:root{--bg:#111816;--paper:#1b2320;--ink:#eee;--g:#56c7a0}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Amiri,serif;padding-bottom:190px}
+header,nav{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;padding:8px;background:var(--bg)}
+nav{position:fixed;bottom:0;left:0;right:0;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+button,select,input{font:inherit;font-size:16px;min-height:38px;border:1px solid var(--g);border-radius:8px;background:var(--paper);color:var(--ink);padding:2px 10px}
+button.on{background:var(--g);color:var(--paper)}
+input[type=number]{width:64px}
+input[type=color]{width:44px;padding:2px}
+#wrap{position:relative;overflow:hidden}
+#sheet{width:400px;transform-origin:top left;position:absolute;left:0;top:0;background:var(--paper);direction:rtl}
+#text{padding:14px 18px}
+.v{font:24px/2.3 "Amiri Quran",serif;color:var(--g);margin:8px 0 0}
+.t{font-size:19px;line-height:2;margin:0}
+h2{text-align:center;color:#a0442e;margin:10px 0}
+svg{position:absolute;inset:0;width:100%;height:100%;direction:ltr}
+path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.draw{touch-action:none}
+footer{text-align:center;font-size:14px;padding:12px}footer a{color:var(--g)}
+</style>
+</head>
+<body>
+<header>
+<button id="mark"></button>
+<button id="go">إلى إشارتي</button>
+</header>
+<div id="wrap"><div id="sheet"><div id="text"></div><svg id="svg"></svg></div></div>
+<footer>المختصر في تفسير القرآن الكريم، إصدار مركز تفسير للدراسات القرآنية. النص من <a href="https://quranenc.com/ar/browse/arabic_mokhtasar">موسوعة القرآن الكريم QuranEnc.com</a></footer>
+<nav>
+<button id="prev">السابقة</button><input id="num" type="number" min="1" max="604"><button id="next">التالية</button>
+<button data-m="hl">تظليل</button><button data-m="pen">قلم</button><button data-m="era">مسح</button>
+<span id="tools" hidden><button id="thin">رفيع</button> <button id="thick">عريض</button> <input id="color" type="color"> <button id="undo">تراجع</button> <button id="redo">إعادة</button></span>
+</nav>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const bm=load("bm",0), S=load("set",{page:1,thick:{hl:false,pen:false},color:{hl:"#ffd60a",pen:"#d62828"}});
+let page=bm||S.page, mark=bm, mode=null, job=0, redo=[], cur=null;
+const key=()=>"d:mk:"+page;
+let strokes=[];
+
+async function get(url){const r=await fetch(url);if(!r.ok)throw 0;return r.json()}
+const clean=s=>new DOMParser().parseFromString(s||"","text/html").body.textContent.trim();
+
+async function ayahs(){
+  const q=await get("https://api.alquran.cloud/v1/page/"+page+"/quran-uthmani");
+  const list=q.data.ayahs;
+  const suras=[...new Set(list.map(x=>x.surah.number))];
+  await Promise.all(suras.map(async s=>{cache[s]??=(await get("https://quranenc.com/api/v1/translation/sura/arabic_mokhtasar/"+s)).result}));
+  return list.map(x=>({...x,tafsir:clean(cache[x.surah.number].find(r=>+r.aya===x.numberInSurah)?.translation)}));
+}
+const cache={};
+function el(tag,cls,text){const e=document.createElement(tag);e.className=cls;e.textContent=text;$("text").append(e)}
+async function show(n){
+  page=Math.min(604,Math.max(1,n|0||1));const me=++job;
+  S.page=page;save("set",S);$("num").value=page;redo=[];cur=null;
+  strokes=[];$("text").textContent="جارٍ التحميل…";paint();
+  try{
+    const list=await ayahs();if(me!==job)return;
+    $("text").textContent="";
+    for(const a of list){
+      if(a.numberInSurah===1)el("h2","",a.surah.name);
+      el("p","v",a.text+" ﴿"+a.numberInSurah.toLocaleString("ar-EG")+"﴾");
+      if(a.tafsir)el("p","t",a.tafsir);
+    }
+    await document.fonts.ready;if(me!==job)return;
+    strokes=load(key(),[]);paint();scrollTo(0,0);
+  }catch(e){
+    if(me!==job)return;
+    $("text").textContent="تعذّر التحميل. تأكد من الإنترنت ثم اضغط هنا.";
+    $("text").onclick=()=>{$("text").onclick=null;show(page)};fit();
+  }
+}
+function fit(){const k=$("wrap").clientWidth/400;$("sheet").style.transform="scale("+k+")";$("wrap").style.height=$("sheet").offsetHeight*k+"px"}
+new ResizeObserver(fit).observe($("sheet"));addEventListener("resize",fit);
+
+function draw(s){
+  const p=document.createElementNS("http://www.w3.org/2000/svg","path");
+  p.setAttribute("d","M"+s.p.join("L")+(s.p.length<2?"h.1":""));
+  p.style.stroke=s.c;p.style.strokeWidth=s.w;if(s.m==="hl"){p.style.opacity=.4;p.style.strokeLinecap="butt"}
+  p.s=s;$("svg").append(p);return p;
+}
+function paint(){
+  $("svg").textContent="";strokes.forEach(draw);
+  $("mark").textContent=mark===page?"★ إزالة الإشارة":"☆ إشارة مرجعية";
+  document.querySelectorAll("[data-m]").forEach(b=>b.classList.toggle("on",b.dataset.m===mode));
+  $("svg").classList.toggle("draw",!!mode);$("svg").style.pointerEvents=mode?"auto":"none";
+  $("tools").hidden=mode!=="hl"&&mode!=="pen";
+  if(!$("tools").hidden){$("color").value=S.color[mode];$("thin").classList.toggle("on",!S.thick[mode]);$("thick").classList.toggle("on",S.thick[mode])}
+  fit();
+}
+const point=e=>{const r=$("svg").getBoundingClientRect(),k=400/r.width;return[Math.round((e.clientX-r.left)*k),Math.round((e.clientY-r.top)*k)]};
+const drop=()=>{cur?.remove();cur=null};
+const svg=$("svg");
+svg.onpointerdown=e=>{
+  if(!mode||!e.isPrimary||$("text").textContent.startsWith("جارٍ"))return;
+  if(mode==="era")return;
+  svg.setPointerCapture(e.pointerId);
+  const w=mode==="hl"?(S.thick.hl?22:13):(S.thick.pen?4:2);
+  cur=draw({m:mode,c:S.color[mode],w,p:[point(e)]});
+};
+svg.onpointermove=e=>{
+  if(!cur)return;const s=cur.s,q=point(e);
+  if(s.m==="hl")s.p=[s.p[0],[q[0],s.p[0][1]]];else s.p.push(q);
+  cur.setAttribute("d","M"+s.p.join("L"));
+};
+svg.onpointerup=e=>{if(cur){strokes.push(cur.s);redo=[];save(key(),strokes);cur=null}};
+svg.onpointercancel=drop;
+svg.onclick=e=>{if(mode==="era"&&e.target.s){strokes.splice(strokes.indexOf(e.target.s),1);save(key(),strokes);paint()}};
+let panY=null;const mid=e=>(e.touches[0].clientY+e.touches[1].clientY)/2;
+svg.addEventListener("touchstart",e=>{if(e.touches.length>1){drop();panY=mid(e)}},{passive:true});
+svg.addEventListener("touchmove",e=>{if(!mode)return;e.preventDefault();if(panY!==null&&e.touches.length>1){const y=mid(e);scrollBy(0,panY-y);panY=y}},{passive:false});
+svg.addEventListener("touchend",e=>{if(e.touches.length<2)panY=null},{passive:true});
+
+document.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{mode=mode===b.dataset.m?null:b.dataset.m;paint()});
+$("thin").onclick=()=>{S.thick[mode]=false;save("set",S);paint()};
+$("thick").onclick=()=>{S.thick[mode]=true;save("set",S);paint()};
+$("color").onchange=e=>{S.color[mode]=e.target.value;save("set",S)};
+$("undo").onclick=()=>{const s=strokes.pop();if(s){redo.push(s);save(key(),strokes);paint()}};
+$("redo").onclick=()=>{const s=redo.pop();if(s){strokes.push(s);save(key(),strokes);paint()}};
+$("mark").onclick=()=>{mark=mark===page?0:page;save("bm",mark);paint()};
+$("go").onclick=()=>{if(mark)show(mark)};
+$("prev").onclick=()=>show(page-1);
+$("next").onclick=()=>show(page+1);
+$("num").onchange=e=>show(+e.target.value);
+show(page);
+</script>
+</body>
+</html>
